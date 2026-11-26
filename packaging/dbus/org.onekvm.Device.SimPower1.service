@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.onekvm.Device.SimPower1
+Exec=/usr/libexec/onekvm/onekvm-device-container-power
+User=root
+SystemdService=onekvm-sim-power.service

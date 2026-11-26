@@ -1,0 +1,11 @@
+[Unit]
+Description=OneKVM simulated keyboard and mouse bridge
+After=onekvm.service
+
+[Service]
+ExecStart=/usr/libexec/onekvm/onekvm-sim-input
+Restart=always
+RestartSec=1s
+
+[Install]
+WantedBy=onekvm.service

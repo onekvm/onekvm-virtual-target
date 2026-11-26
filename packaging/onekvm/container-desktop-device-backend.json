@@ -1,0 +1,12 @@
+{
+  "id": "container-desktop",
+  "api_major": 1,
+  "transport": "native",
+  "driver": "container-desktop",
+  "library": "/usr/lib/onekvm/video-backends/container-desktop.so",
+  "capabilities": ["video", "hid", "msd"],
+  "video_codecs": ["auto", "h264"],
+  "video_formats": [
+    {"Width": 1280, "Height": 720, "FPS": 30, "PixelFormat": "yuv420p"}
+  ]
+}

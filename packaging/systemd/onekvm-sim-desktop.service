@@ -1,0 +1,16 @@
+[Unit]
+Description=OneKVM simulated controlled host (desktop container)
+ConditionPathExists=/usr/share/onekvm/sim/desktop/usr/local/bin/sim-session
+
+[Service]
+Type=simple
+ExecStartPre=-/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /run/systemd/nspawn/desktop ] || exit 0; sleep 0.5; done; umount -R /run/systemd/nspawn/desktop/unix-export; rm -rf /run/systemd/nspawn/desktop'
+ExecStartPre=/bin/sh -c 'rm -rf /run/onekvm-sim/x11 /run/onekvm-sim/fb && mkdir -p /run/onekvm-sim/x11 /run/onekvm-sim/fb'
+ExecStart=/usr/libexec/onekvm/onekvm-sim-desktop
+ExecStopPost=/bin/sh -c 'rm -rf /run/onekvm-sim/x11 /run/onekvm-sim/fb'
+KillMode=mixed
+TimeoutStopSec=5
+SuccessExitStatus=1 143 SIGKILL SIGTERM
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=OneKVM virtual target VM
+Wants=onekvm-sim-encoder.service
+After=onekvm-sim-encoder.service
+
+[Service]
+# The user manager can predate adding the login account to kvm. sg obtains
+# the account's existing group membership without restarting other user services.
+ExecStart=/usr/bin/sg kvm -c "exec %h/onekvm-sim/run-vm.py"
+WorkingDirectory=%h/onekvm-sim
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target

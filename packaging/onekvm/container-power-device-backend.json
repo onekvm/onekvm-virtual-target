@@ -1,0 +1,8 @@
+{
+  "id": "container-power",
+  "api_major": 1,
+  "bus_name": "org.onekvm.Device.SimPower1",
+  "object_path": "/org/onekvm/Device1",
+  "interface": "org.onekvm.Device1",
+  "capabilities": ["power"]
+}

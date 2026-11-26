@@ -1,0 +1,14 @@
+[Unit]
+Description=OneKVM QEMU LAN STUN Binding
+
+[Service]
+EnvironmentFile=%h/onekvm-sim/stun.env
+ExecStart=/usr/bin/python3 %h/onekvm-sim/stun-server.py --listen ${ONEKVM_SIM_STUN_LISTEN}
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

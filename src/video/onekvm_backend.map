@@ -1,0 +1,6 @@
+{
+    global:
+        onekvm_video_backend_query;
+    local:
+        *;
+};

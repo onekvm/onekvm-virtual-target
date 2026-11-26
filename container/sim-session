@@ -1,0 +1,55 @@
+#!/bin/sh
+# Runs as PID 2 inside the nspawn container: X server, window manager, terminal.
+export DISPLAY=:0 HOME=/root
+RES=${SIM_RESOLUTION:-1280x720x24}
+BACKEND=${SIM_DISPLAY_BACKEND:-xvfb}
+CAPTURE=
+cleanup() {
+    trap - EXIT INT TERM
+    [ -z "$CAPTURE" ] || kill "$CAPTURE" 2>/dev/null || true
+    kill "$SERVER" 2>/dev/null || true
+    wait 2>/dev/null || true
+}
+
+case "$BACKEND" in
+    xvfb)
+        Xvfb :0 -ac -nolisten tcp -screen 0 "$RES" -fbdir /fb &
+        ;;
+    virtio)
+        Xorg :0 -ac -nolisten tcp -noreset -novtswitch -sharevts vt1 \
+            -config /etc/X11/xorg-virtio.conf -logfile /tmp/Xorg.0.log &
+        ;;
+    *) echo "Unknown SIM_DISPLAY_BACKEND: $BACKEND" >&2; exit 2 ;;
+esac
+SERVER=$!
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+i=0
+until [ -S /tmp/.X11-unix/X0 ]; do
+    kill -0 "$SERVER" 2>/dev/null || exit 1
+    [ "$i" -lt 100 ] || exit 1
+    sleep 0.1
+    i=$((i + 1))
+done
+
+if [ "$BACKEND" = virtio ]; then
+    geometry=${RES%x*}
+    output=$(xrandr --query | awk '/ connected/ { print $1; exit }')
+    [ -n "$output" ] || exit 1
+    xrandr --output "$output" --mode "$geometry" || exit 1
+    sim-capture --fps "${SIM_CAPTURE_FPS:-60}" &
+    CAPTURE=$!
+fi
+
+xsetroot -solid '#27364f'
+openbox &
+xterm -geometry 110x32+40+40 -bg black -fg '#d0d0d0' -fa DejaVuSansMono -fs 11 \
+    -e sh -c 'echo "OneKVM simulated controlled host"; uname -srm; echo; htop; exec sh' &
+
+while kill -0 "$SERVER" 2>/dev/null; do
+    if [ -n "$CAPTURE" ]; then
+        kill -0 "$CAPTURE" 2>/dev/null || exit 1
+    fi
+    sleep 0.2
+done
+wait "$SERVER"

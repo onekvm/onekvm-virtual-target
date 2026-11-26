@@ -1,0 +1,25 @@
+#!/bin/sh
+# Keep the default fixture headless; expose only guest devices in VirtIO mode.
+set -eu
+backend=${SIM_DISPLAY_BACKEND:-xvfb}
+set -- --quiet --register=no --as-pid2 --volatile=overlay \
+    --directory=/usr/share/onekvm/sim/desktop \
+    --bind=/run/onekvm-sim/x11:/tmp/.X11-unix --bind=/run/onekvm-sim/fb:/fb \
+    --setenv="SIM_DISPLAY_BACKEND=$backend" \
+    --setenv="SIM_RESOLUTION=${SIM_RESOLUTION:-1280x720x24}" \
+    --setenv="SIM_CAPTURE_FPS=${SIM_CAPTURE_FPS:-60}"
+case "$backend" in
+    xvfb) ;;
+    virtio)
+        test -c /dev/dri/card0
+        test -c /dev/dri/renderD128
+        test -c /dev/tty0
+        test -c /dev/tty1
+        set -- "$@" --bind=/dev/dri --bind=/dev/tty0 --bind=/dev/tty1 \
+            --capability=CAP_SYS_TTY_CONFIG \
+            '--property=DeviceAllow=char-drm rw' \
+            '--property=DeviceAllow=/dev/tty0 rw' '--property=DeviceAllow=/dev/tty1 rw'
+        ;;
+    *) echo "Unknown SIM_DISPLAY_BACKEND: $backend" >&2; exit 2 ;;
+esac
+exec /usr/bin/systemd-nspawn "$@" /usr/local/bin/sim-session

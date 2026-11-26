@@ -1,0 +1,14 @@
+[Unit]
+Description=OneKVM simulated power provider
+Requires=dbus.service
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.onekvm.Device.SimPower1
+ExecStart=/usr/libexec/onekvm/onekvm-device-container-power
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=onekvm.service
