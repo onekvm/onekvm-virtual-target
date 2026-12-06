@@ -1,8 +1,0 @@
-**
-!container/
-!container/Dockerfile
-!container/sim-session
-!container/xorg-virtio.conf
-!src/
-!src/capture/
-!src/capture/main.c
