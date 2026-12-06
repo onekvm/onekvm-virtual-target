@@ -1,68 +1,134 @@
 #!/usr/bin/env python3
-"""Exercise the actual fixture's capture binary and X server, including SHM IPC."""
+"""Exercise capture with a native Xvfb server and real SysV shared memory."""
 import argparse
-from pathlib import Path
+from contextlib import contextmanager
 import os
+from pathlib import Path
+import shlex
 import struct
 import subprocess
 import tempfile
 import time
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--image',default='onekvm-sim-desktop:build')
-    args=parser.parse_args()
-    name='onekvm-capture-test-'+str(os.getpid())
-    def run(*command):return subprocess.check_output(command,text=True,stderr=subprocess.STDOUT,timeout=20)
-    def inside(*command):return run('docker','exec',name,*command)
-    def shell(command):return inside('/bin/sh','-c',command)
-    def wait_for(test):
-        deadline=time.monotonic()+5
-        while time.monotonic()<deadline:
-            if test():return
-            time.sleep(.05)
-        raise AssertionError('capture lifecycle timed out')
-    def exists(path):return shell('test -e '+path+' && printf yes || true')=='yes'
-    def ipc_count():return len(inside('cat','/proc/sysvipc/shm').strip().splitlines())-1
-    run('docker','run','-d','--name',name,'--entrypoint','/bin/sh',args.image,'-c','exec sleep 300')
-    try:
-        with tempfile.TemporaryDirectory(prefix='onekvm-capture-') as directory:
-            for index,shared in enumerate([True,False]):
-                width,height=(640,480) if shared else (800,600)
-                shell(f'Xvfb :9 -ac -noreset -nolisten tcp -screen 0 {width}x{height}x24 >/tmp/x.log 2>&1 & echo $! >/tmp/x.pid')
-                wait_for(lambda:exists('/tmp/.X11-unix/X9'))
-                inside('env','DISPLAY=:9','xsetroot','-solid','#aa3300')
-                shell('sim-capture --display :9 --output /tmp/capture.xwd --fps 30 '+('' if shared else '--no-shm')+' >/tmp/capture.log 2>&1 & echo $! >/tmp/capture.pid')
-                wait_for(lambda:exists('/tmp/capture.xwd'))
-                time.sleep(.15)
-                if shared:assert ipc_count()==1,'SHM segment was not attached'
-                else:assert ipc_count()==0,'non-SHM path allocated SHM'
-                path=Path(directory)/f'frame-{index}.xwd'
-                run('docker','cp',name+':/tmp/capture.xwd',str(path))
-                frame=path.read_bytes();header=struct.unpack('!25I',frame[:100])
-                assert header[0]==104 and header[4:6]==(width,height) and header[11]==32,header
-                offset=header[0]+8*header[12]+8*4
-                assert frame[offset:offset+3]==bytes([0,0x33,0xaa]),frame[offset:offset+4]
-                inside('env','DISPLAY=:9','xsetroot','-solid','#1278bc');time.sleep(.15)
-                run('docker','cp',name+':/tmp/capture.xwd',str(path));frame=path.read_bytes()
-                assert frame[offset:offset+3]==bytes([0xbc,0x78,0x12]),frame[offset:offset+4]
-                log=inside('cat','/tmp/capture.log')
-                assert ('MIT-SHM' if shared else 'XGetImage') in log,log
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@contextmanager
+def background(command, log_path, **kwargs):
+    with log_path.open('wb') as log:
+        process = subprocess.Popen(command, stdout=log, stderr=log, **kwargs)
+        try:
+            yield process
+        except Exception:
+            print(log_path.read_text(), end='')
+            raise
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def wait_for(test, description, process):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if test():
+            return
+        if process.poll() is not None:
+            raise AssertionError(f'{description}: process exited with {process.returncode}')
+        time.sleep(0.05)
+    raise AssertionError(f'{description}: timed out')
+
+
+def ipc_count(pid):
+    # Count only segments created by this capture process.
+    header, *segments = Path('/proc/sysvipc/shm').read_text().splitlines()
+    cpid = header.split().index('cpid')
+    return sum(int(segment.split()[cpid]) == pid for segment in segments)
+
+
+def build_capture(output):
+    pkg_config = shlex.split(os.environ.get('PKG_CONFIG', 'pkg-config'))
+    compiler = shlex.split(os.environ.get('CC', 'cc'))
+    flags = subprocess.check_output(
+        [*pkg_config, '--cflags', '--libs', 'x11', 'xext', 'xfixes'],
+        text=True, timeout=20,
+    )
+    subprocess.run(
+        [*compiler, '-D_POSIX_C_SOURCE=200809L', '-std=c11', '-O2',
+         '-Wall', '-Wextra', '-Werror', str(ROOT / 'src/capture/main.c'),
+         *shlex.split(flags), '-o', str(output)],
+        check=True, timeout=20,
+    )
+
+
+def check_capture(directory, executable, width, height, shared):
+    display_path = directory / 'display'
+    capture_path = directory / 'capture.xwd'
+    capture_log = directory / 'capture.log'
+    with display_path.open('wb') as display_file:
+        fd = display_file.fileno()
+        with background(
+            ['Xvfb', '-displayfd', str(fd), '-ac', '-noreset', '-nolisten', 'tcp',
+             '-screen', '0', f'{width}x{height}x24'],
+            directory / 'Xvfb.log', pass_fds=(fd,),
+        ) as server:
+            wait_for(lambda: display_path.stat().st_size, 'Xvfb display', server)
+            display = ':' + display_path.read_text().strip()
+            subprocess.run(['xsetroot', '-display', display, '-solid', '#aa3300'],
+                           check=True, timeout=5)
+
+            command = [str(executable), '--display', display, '--output',
+                       str(capture_path), '--fps', '30']
+            if not shared:
+                command.append('--no-shm')
+
+            with background(command, capture_log) as capture:
+                wait_for(capture_path.exists, 'first capture', capture)
+                header = struct.unpack('!25I', capture_path.read_bytes()[:100])
+                assert header[0] == 104 and header[4:6] == (width, height), header
+                assert header[11] == 32 and header[12] >= width * 4, header
+                offset = header[0] + 8 * header[12] + 8 * 4
+                assert capture_path.read_bytes()[offset:offset + 3] == b'\x00\x33\xaa'
+                assert ipc_count(capture.pid) == int(shared)
+
+                subprocess.run(['xsetroot', '-display', display, '-solid', '#1278bc'],
+                               check=True, timeout=5)
+                wait_for(
+                    lambda: capture_path.read_bytes()[offset:offset + 3] == b'\xbc\x78\x12',
+                    'updated root pixels', capture,
+                )
+                method = 'MIT-SHM' if shared else 'XGetImage'
+                assert method in capture_log.read_text()
+
                 if shared:
-                    shell('kill -TERM $(cat /tmp/capture.pid)')
-                    wait_for(lambda:not exists('/tmp/capture.xwd'))
-                    assert ipc_count()==0,'SHM leaked after orderly exit'
-                    shell('kill -TERM $(cat /tmp/x.pid)')
+                    capture.terminate()
+                    assert capture.wait(timeout=5) == 0
                 else:
-                    shell('kill -TERM $(cat /tmp/x.pid)')
-                    wait_for(lambda:not exists('/tmp/capture.xwd'))
-                wait_for(lambda:not exists('/tmp/.X11-unix/X9'))
-                print(f'PASS {width}x{height} '+('MIT-SHM / clean shutdown' if shared else 'XGetImage / X server loss'),flush=True)
-        print('PASS header geometry, actual changed pixels, cursor-safe capture, SHM cleanup, file removal')
-    finally:
-        run('docker','stop','--time','2',name)
-        run('docker','rm',name)
+                    server.terminate()
+                    server.wait(timeout=5)
+                    assert capture.wait(timeout=5) == 2
+                assert not capture_path.exists(), 'XWD remained after shutdown'
+                assert ipc_count(capture.pid) == 0, 'capture SHM segment leaked'
+                print(f'PASS {width}x{height} {method}')
 
 
-if __name__=='__main__':main()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--capture', type=Path, help='use an already-built native sim-capture')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='onekvm-capture-') as temp:
+        directory = Path(temp)
+        executable = args.capture.resolve() if args.capture else directory / 'sim-capture'
+        if not args.capture:
+            build_capture(executable)
+        check_capture(directory, executable, 640, 480, shared=True)
+        check_capture(directory, executable, 800, 600, shared=False)
+
+
+if __name__ == '__main__':
+    main()

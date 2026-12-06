@@ -2,8 +2,8 @@
 
 A virtual computer for OneKVM to control. It provides a desktop, accepts
 keyboard and mouse input, and responds to power and reset commands. The
-desktop runs inside the OneKVM x86_64 QEMU guest in an Alpine container
-with Openbox and either Xvfb or accelerated Xorg.
+desktop runs under systemd-nspawn inside the OneKVM x86_64 QEMU guest, with
+Openbox and either Xvfb or accelerated Xorg.
 
 | Component | Role |
 | --- | --- |
@@ -14,10 +14,21 @@ with Openbox and either Xvfb or accelerated Xorg.
 
 ## Container image
 
-`container/build-rootfs.sh` builds `container/Dockerfile` with Docker and writes
-`.cache/desktop-rootfs.tar.xz`; the distro recipe installs it under
-`/usr/share/onekvm/sim/desktop` and pins its SHA-256. Add applications to the
-Dockerfile and rebuild to change the desktop.
+OpenEmbedded builds `onekvm-sim-session` from this repository and assembles
+the desktop from OE packages in the `onekvm-sim-desktop` image recipe.
+The OneKVM system image includes the assembled root at
+`/usr/share/onekvm/sim/desktop`. To change the installed applications, edit
+the desktop image recipe in the distro's x86 QEMU layer.
+
+Build the QEMU system image from `onekvm-distro`.
+
+```sh
+make ONEKVM_MACHINE=onekvm-qemux86-64 build image
+```
+
+Set `ONEKVM_DEBUG_WORKTREES=onekvm-virtual-target` for a build from the local
+source worktree. The layered build still uses the distro's usual OE build
+environment. It assembles the desktop without a separate container build.
 
 ## Runtime paths
 
@@ -64,8 +75,10 @@ packet ownership, PTS, keyframe requests, malformed replies, reconnects and
 timeouts against independent TCP peers. It needs a C compiler, pkg-config and
 liblz4 development files. `tests/host-vaapi.py --help` describes the optional
 real-GPU protocol/Annex B decode test, including shared-memory slot exclusion.
-`python3 tests/x11-capture.py` uses the built Docker fixture to verify actual
-pixels, MIT-SHM and XGetImage, geometry, and cleanup after X server loss.
+`python3 tests/x11-capture.py` builds and exercises the capture helper with
+native Xvfb. It needs a C compiler, pkg-config, X11/Xext/Xfixes development
+files, Xvfb, and xsetroot. It verifies actual pixels, MIT-SHM and XGetImage,
+geometry, and cleanup after X server loss.
 
 ## Host hardware encoding
 
